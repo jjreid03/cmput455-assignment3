@@ -369,23 +369,316 @@ class CommandInterface:
     
     # new function to be implemented for assignment 3
     def load_patterns(self, args):
-        raise NotImplementedError("This command is not yet implemented.")
+        # load_patterns <path>
+        if len(args) < 1:
+            print("Not enough arguments.\nExpected arguments: path", file=sys.stderr)
+            return False
+        path = args[0]
+        patterns = []
+        try:
+            with open(path, "r") as f:
+                for line in f:
+                    line = line.strip()
+                    if len(line) == 0 or line.startswith("#"):
+                        continue
+                    parts = line.split()
+                    if len(parts) < 2:
+                        continue
+                    pat = parts[0]
+                    try:
+                        w = float(parts[-1])
+                    except Exception:
+                        # skip malformed weight
+                        continue
+                    patterns.append((pat, w))
+        except Exception as e:
+            print(f"Failed to load patterns from '{path}': {e}", file=sys.stderr)
+            return False
+
+        # store patterns (pattern string and float weight)
+        # also store length for convenience
+        self.patterns = [(p, float(w), len(p)) for (p, w) in patterns]
         return True
     
     # new function to be implemented for assignment 3
     def policy_moves(self, args):
-        raise NotImplementedError("This command is not yet implemented.")
+        # produce normalized policy probabilities for all legal moves
+        # no args expected
+        # gather move evaluations
+        vals = []
+        moves = []
+        for y in range(self.height):
+            for x in range(self.width):
+                if self.board[y][x] == 0:
+                    moves.append((x, y))
+        if len(moves) == 0:
+            print()
+            return True
+
+        # compute move evaluations (negated positional evaluation of child)
+        for (x, y) in moves:
+            self.make_move(x, y)
+            v = self._compute_pos_eval()
+            self.undo_move(x, y)
+            vals.append(-v)
+
+        # normalize into probabilities per formula: (v - min_v + 1) / sum(...)
+        min_v = min(vals)
+        weights = [v - min_v + 1.0 for v in vals]
+        total = sum(weights)
+        if total == 0:
+            probs = [1.0 / len(weights)] * len(weights)
+        else:
+            probs = [w / total for w in weights]
+
+        # round to 3 decimals
+        probs_rounded = [round(p, 3) for p in probs]
+        # print with 3 decimal places
+        out = " ".join([f"{p:.3f}" for p in probs_rounded])
+        print(out)
         return True
     
     # new function to be implemented for assignment 3
     def move_evaluation(self, args):
-        raise NotImplementedError("This command is not yet implemented.")
+        # compute negated positional evaluation for each legal move
+        vals = []
+        for y in range(self.height):
+            for x in range(self.width):
+                if self.board[y][x] == 0:
+                    # simulate move
+                    self.make_move(x, y)
+                    v = self._compute_pos_eval()
+                    self.undo_move(x, y)
+                    vals.append(-v)
+
+        # print values row-wise in order of scanning (we collected in that order)
+        parts = []
+        for v in vals:
+            if float(v).is_integer():
+                parts.append(str(int(v)))
+            else:
+                parts.append(f"{v:.1f}")
+        out = " ".join(parts)
+        print(out)
         return True
     
     # new function to be implemented for assignment 3
     def position_evaluation(self, args):
-        raise NotImplementedError("This command is not yet implemented.")
+        # Compute and print positional evaluation for current position (one decimal)
+        v = self._compute_pos_eval()
+        print(f"{v:.1f}")
         return True
+
+    # Helper: compute positional evaluation numeric value (float)
+    def _compute_pos_eval(self):
+        # If no patterns loaded -> 0.0
+        if not hasattr(self, 'patterns') or len(self.patterns) == 0:
+            return 0.0
+
+        cur_player = self.player
+        opp_player = 1 if cur_player == 2 else 2
+
+        # Map board values -> chars 'P','O','_' for on-board
+        h = self.height
+        w = self.width
+        char_grid = [[None]*w for _ in range(h)]
+        for yy in range(h):
+            for xx in range(w):
+                v = self.board[yy][xx]
+                if v == 0:
+                    char_grid[yy][xx] = '_'
+                elif v == cur_player:
+                    char_grid[yy][xx] = 'P'
+                else:
+                    char_grid[yy][xx] = 'O'
+
+        matches = []  # list of (frozenset(coords), weight)
+
+        # generator helper for lines in 4 principal directions
+        def generate_lines(dx, dy):
+            lines = []  # each item: list of coords (x,y)
+            if dx == 1 and dy == 0:
+                # rows
+                for y in range(h):
+                    coords = [(x, y) for x in range(w)]
+                    lines.append(coords)
+            elif dx == 0 and dy == 1:
+                # columns
+                for x in range(w):
+                    coords = [(x, y) for y in range(h)]
+                    lines.append(coords)
+            elif dx == 1 and dy == 1:
+                # down-right diagonals: starts at top row and left column
+                for sx in range(w):
+                    coords = []
+                    x, y = sx, 0
+                    while 0 <= x < w and 0 <= y < h:
+                        coords.append((x, y))
+                        x += 1; y += 1
+                    if len(coords) > 0:
+                        lines.append(coords)
+                for sy in range(1, h):
+                    coords = []
+                    x, y = 0, sy
+                    while 0 <= x < w and 0 <= y < h:
+                        coords.append((x, y))
+                        x += 1; y += 1
+                    if len(coords) > 0:
+                        lines.append(coords)
+            elif dx == -1 and dy == 1:
+                # down-left diagonals: starts at top row and right column
+                for sx in range(w):
+                    coords = []
+                    x, y = sx, 0
+                    while 0 <= x < w and 0 <= y < h:
+                        coords.append((x, y))
+                        x -= 1; y += 1
+                    if len(coords) > 0:
+                        lines.append(coords)
+                for sy in range(1, h):
+                    coords = []
+                    x, y = w-1, sy
+                    while 0 <= x < w and 0 <= y < h:
+                        coords.append((x, y))
+                        x -= 1; y += 1
+                    if len(coords) > 0:
+                        lines.append(coords)
+            return lines
+
+        # directions to handle: rows, columns, diag down-right, diag down-left
+        directions = [(1,0), (0,1), (1,1), (-1,1)]
+
+        # For each pattern and each direction we will scan all lines
+        for pat, weight, plen in self.patterns:
+            pad = plen - 1
+            pat_chars = list(pat)
+            for (dx, dy) in directions:
+                lines = generate_lines(dx, dy)
+                for coords in lines:
+                    m = len(coords)
+                    # build sequence of chars for coords
+                    seq = [char_grid[y][x] for (x, y) in coords]
+
+                    # build padded coords list: left pads then seq coords then right pads
+                    padded_coords = []
+                    padded_chars = []
+
+                    # left padding: positions before coords[0]
+                    sx, sy = coords[0]
+                    for i in range(pad, 0, -1):
+                        px = sx - i*dx
+                        py = sy - i*dy
+                        padded_coords.append((px, py))
+                        padded_chars.append('X')
+
+                    # body
+                    padded_coords.extend(coords)
+                    padded_chars.extend(seq)
+
+                    # right padding: positions after coords[-1]
+                    ex, ey = coords[-1]
+                    for i in range(1, pad+1):
+                        px = ex + i*dx
+                        py = ey + i*dy
+                        padded_coords.append((px, py))
+                        padded_chars.append('X')
+
+                    total_len = len(padded_chars)
+                    # scan forward
+                    for i in range(0, total_len - plen + 1):
+                        ok = True
+                        match_coords = []
+                        for k in range(plen):
+                            pch = pat_chars[k]
+                            cch = padded_chars[i+k]
+                            coord = padded_coords[i+k]
+                            # determine if coord is on-board
+                            xk, yk = coord
+                            onboard = (0 <= xk < w and 0 <= yk < h)
+                            if pch == 'P':
+                                if not onboard or cch != 'P':
+                                    ok = False; break
+                            elif pch == 'O':
+                                if not onboard or cch != 'O':
+                                    ok = False; break
+                            elif pch == '_':
+                                if not onboard or cch != '_':
+                                    ok = False; break
+                            elif pch == '*':
+                                if not onboard or cch not in ('P','O','_'):
+                                    ok = False; break
+                            elif pch == 'X':
+                                if onboard:
+                                    ok = False; break
+                            else:
+                                ok = False; break
+                            match_coords.append(coord)
+                        if ok:
+                            matches.append((frozenset(match_coords), weight))
+
+                    # scan reversed (to capture opposite direction)
+                    # reversed coords/chars
+                    padded_coords_rev = list(reversed(padded_coords))
+                    padded_chars_rev = list(reversed(padded_chars))
+                    for i in range(0, total_len - plen + 1):
+                        ok = True
+                        match_coords = []
+                        for k in range(plen):
+                            pch = pat_chars[k]
+                            cch = padded_chars_rev[i+k]
+                            coord = padded_coords_rev[i+k]
+                            xk, yk = coord
+                            onboard = (0 <= xk < w and 0 <= yk < h)
+                            if pch == 'P':
+                                if not onboard or cch != 'P':
+                                    ok = False; break
+                            elif pch == 'O':
+                                if not onboard or cch != 'O':
+                                    ok = False; break
+                            elif pch == '_':
+                                if not onboard or cch != '_':
+                                    ok = False; break
+                            elif pch == '*':
+                                if not onboard or cch not in ('P','O','_'):
+                                    ok = False; break
+                            elif pch == 'X':
+                                if onboard:
+                                    ok = False; break
+                            else:
+                                ok = False; break
+                            match_coords.append(coord)
+                        if ok:
+                            matches.append((frozenset(match_coords), weight))
+
+        # Now apply subset and identical-set filtering rules
+        # For identical coord sets keep max weight
+        coords_to_weight = {}
+        for s, w in matches:
+            if s in coords_to_weight:
+                if w > coords_to_weight[s]:
+                    coords_to_weight[s] = w
+            else:
+                coords_to_weight[s] = w
+
+        coord_sets = list(coords_to_weight.items())  # list of (set, weight)
+
+        # Discard any set that is a strict subset of another set
+        final_weights = []
+        n = len(coord_sets)
+        for i in range(n):
+            si, wi = coord_sets[i]
+            is_subset = False
+            for j in range(n):
+                if i == j:
+                    continue
+                sj, wj = coord_sets[j]
+                if si != sj and si.issubset(sj):
+                    is_subset = True
+                    break
+            if not is_subset:
+                final_weights.append(wi)
+
+        return sum(final_weights)
     
    
 if __name__ == "__main__":
